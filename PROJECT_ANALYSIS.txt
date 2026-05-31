@@ -1,0 +1,1291 @@
+CINEVERSE PROJECT ANALYSIS
+=========================
+
+This file explains the complete structure of the CineVerse app: folders,
+files, main functions, frontend flow, backend flow, MongoDB collections, and
+how everything is connected.
+
+
+1. APP GOAL
+-----------
+
+CineVerse is a full stack movie application.
+
+Users can:
+- Register a new account.
+- Login with email and password.
+- Browse movies from TMDB API.
+- Search movies.
+- Sort movies by popularity, rating, or year.
+- Like and unlike movies.
+- See their liked movies count.
+
+Admins can:
+- Login with an admin account.
+- See database statistics.
+- See all users stored in MongoDB.
+- See all movies stored in MongoDB.
+- See which users liked each movie.
+- Delete users.
+- Delete movies.
+- Edit movie information.
+
+The app does not support comments/reviews anymore.
+The old reviews collection was removed from MongoDB and the code no longer
+uses Review.js.
+
+
+2. MAIN TECHNOLOGIES
+--------------------
+
+Frontend:
+- React
+- Vite
+- CSS
+
+Backend:
+- Node.js
+- Express
+- Mongoose
+- MongoDB
+- JWT authentication
+- bcryptjs password hashing
+
+External API:
+- TMDB API for movie catalog data
+
+Database:
+- MongoDB local database
+- Database name: movie_app
+
+
+3. ROOT FILES
+-------------
+
+package.json
+------------
+Defines the project metadata, dependencies, and scripts.
+
+Important scripts:
+- npm run dev
+  Starts frontend and backend together.
+
+- npm run dev:client
+  Starts Vite frontend only.
+
+- npm run dev:server
+  Starts Express backend only.
+
+- npm run server
+  Starts backend only.
+
+- npm run build
+  Builds the React frontend for production.
+
+- npm run test:db
+  Tests MongoDB connection.
+
+- npm run diagnose
+  Runs a backend diagnostic check.
+
+- npm run test:like
+  Tests register, fetch movie, like, profile check, and unlike.
+
+
+package-lock.json
+-----------------
+Locks exact dependency versions installed by npm.
+
+
+.env
+----
+Local environment configuration.
+
+Important variables:
+- PORT=5000
+  Backend port.
+
+- CLIENT_ORIGIN=http://localhost:5173,http://127.0.0.1:5173
+  Frontend origins allowed by CORS.
+
+- MONGODB_URI=mongodb://127.0.0.1:27017/movie_app
+  Local MongoDB connection string.
+
+- JWT_SECRET=...
+  Secret used to sign login tokens.
+
+- JWT_EXPIRES_IN=7d
+  Token expiration.
+
+- TMDB_API_KEY=...
+  API key used to fetch movie data from TMDB.
+
+- VITE_API_URL=
+  Empty in local development. The frontend uses Vite proxy for /api.
+
+
+.env.example
+------------
+Template for creating a new .env file.
+
+
+index.html
+----------
+The HTML entry point used by Vite. It loads the React app into the page.
+
+
+style.css
+---------
+Global CSS file for the entire frontend.
+It controls:
+- Navbar
+- Hero section
+- Authentication form
+- Movie cards
+- Like button animation
+- Movie grid
+- Profile section
+- Admin dashboard tables
+- Responsive design
+
+
+vite.config.js
+--------------
+Vite configuration.
+
+Important behavior:
+- Uses React plugin.
+- Proxies /api requests to http://localhost:5000.
+
+This means frontend code can call:
+  /api/movies
+
+instead of:
+  http://localhost:5000/api/movies
+
+
+README.md
+---------
+General documentation for the app: install, run, environment, features, API
+overview, and verification commands.
+
+
+PROJECT_ANALYSIS.txt
+--------------------
+This file. Complete explanation of folders, files, and app behavior.
+
+
+START_BACKEND.bat
+-----------------
+Windows helper script to start backend.
+
+
+START_FRONTEND.bat
+------------------
+Windows helper script to start frontend.
+
+
+test-like-button.js
+-------------------
+Test script for the like flow.
+
+Flow:
+1. Register test user.
+2. Fetch first movie from /api/movies.
+3. Like the movie.
+4. Fetch profile.
+5. Check that movie is in likedMovies.
+6. Unlike the movie.
+7. Check that movie was removed from likedMovies.
+
+
+4. FRONTEND FOLDER: src
+-----------------------
+
+src/main.jsx
+------------
+React entry point.
+
+Role:
+- Imports React.
+- Imports ReactDOM.
+- Imports App.jsx.
+- Imports style.css.
+- Mounts <App /> into the HTML root element.
+
+Connection:
+index.html -> src/main.jsx -> src/App.jsx
+
+
+src/App.jsx
+-----------
+Main frontend component. This is the brain of the React app.
+
+Important state variables:
+- movies
+  Movies displayed in the movie grid.
+
+- genres
+  Genre catalog returned by backend/TMDB.
+
+- activeGenre
+  Current selected genre filter.
+
+- sortMode
+  Current sorting mode: popularity, rating, or year.
+
+- searchInput
+  Text typed in search input.
+
+- searchQuery
+  Search text actually submitted.
+
+- loading
+  True when first page is loading.
+
+- loadingMore
+  True when infinite scroll is loading more movies.
+
+- error
+  API error message shown to user.
+
+- page
+  Current loaded movie page.
+
+- totalPages
+  Total available pages.
+
+- session
+  Login session saved in localStorage.
+
+- profile
+  Logged-in user profile from backend.
+
+- recommended
+  Recommended movies for the logged-in user.
+
+- authMode
+  login or register.
+
+- adminStats
+  Admin stats from /api/admin/stats.
+
+- adminDatabaseInfo
+  Database info from /api/admin/database-info.
+
+- adminUsers
+  Users loaded for admin dashboard.
+
+- adminMovies
+  Movies loaded for admin dashboard.
+
+- selectedAdminUser
+  User selected in admin dashboard.
+
+- selectedAdminUserDetails
+  Details of selected user, including liked movies.
+
+- selectedMovie
+  Movie selected for editing in admin dashboard.
+
+
+Important helper functions:
+
+clampText(value, length)
+Limits long text and adds "..." at the end.
+Used in hero description.
+
+getReleaseYear(dateString)
+Extracts year from a release date.
+
+getRatingInfo(score)
+Converts TMDB vote average into a display label like "Rating 8.0/10".
+
+buildGenreOptions(movies, genreCatalog)
+Builds visible genre filter buttons from loaded movie genre IDs.
+
+
+Important handlers:
+
+handleSearchSubmit(event)
+Stops default form submit, resets genre to All, and updates searchQuery.
+This triggers movie reload.
+
+handleRefresh()
+Resets search, genre, sort, and errors.
+
+handleLogout()
+Clears session, profile, admin data, selected user, selected movie, and auth
+message.
+
+handleAuthSubmit({ mode, username, email, password })
+Calls:
+- POST /api/auth/register when mode is register.
+- POST /api/auth/login when mode is login.
+
+If successful:
+- Saves token and user in session.
+- Stores token through setAuthToken.
+- UI changes depending on role.
+
+handleLikeMovie(movie)
+Calls:
+  POST /api/movies/:id/like
+
+Important behavior:
+- If movie does not exist in MongoDB, backend creates it.
+- If movie exists, backend only updates likes.
+- Frontend updates movie card, recommendations, and profile likedMovies.
+
+handleAdminRefresh()
+Calls all admin endpoints:
+- /api/admin/stats
+- /api/admin/database-info
+- /api/admin/users
+- /api/admin/movies
+
+Updates admin dashboard.
+
+handleSelectAdminUser(user)
+Calls:
+  GET /api/admin/users/:id
+
+Displays selected user's liked movies.
+
+handleDeleteAdminUser(userId)
+Calls:
+  DELETE /api/admin/users/:id
+
+Backend deletes the user from MongoDB and also removes that user from
+movies.likedBy.
+
+handleDeleteMovie(movieId)
+Calls:
+  DELETE /api/admin/movies/:id
+
+Backend deletes movie from MongoDB and removes the movie from users.likedMovies.
+
+handleSaveMovie(movieId, draft)
+Calls:
+  PUT /api/admin/movies/:id
+
+Updates movie fields in MongoDB.
+
+
+Important effects:
+
+Session token effect:
+- When session changes, token is saved to localStorage.
+- If logged out, token is removed.
+
+Session data effect:
+- If user logs in, loads profile.
+- If role is admin, loads dashboard data.
+- If role is user, loads recommendations.
+
+Movie loading effect:
+- Loads movies when session, genre, search, or sort changes.
+- Calls /api/movies.
+
+Infinite scroll effect:
+- Uses IntersectionObserver.
+- When the sentinel becomes visible, loads the next movie page.
+
+
+Frontend conditional rendering:
+- If no session: show AuthPanel.
+- If normal user: show profile + movies grid.
+- If admin: show AdminDashboard.
+
+
+src/lib/api.js
+--------------
+Small frontend API helper.
+
+Functions:
+
+getToken()
+Reads JWT token from localStorage.
+
+setAuthToken(token)
+Saves or removes JWT token in localStorage.
+
+apiRequest(path, options)
+Wrapper around fetch.
+
+It:
+- Adds JSON Content-Type when body exists.
+- Adds Authorization: Bearer token when token is enabled.
+- Parses JSON response.
+- Throws an Error when response is not OK.
+
+Connection:
+All frontend API calls go through this helper.
+
+
+src/components/AuthPanel.jsx
+----------------------------
+Login/register form component.
+
+Props:
+- mode
+  "login" or "register".
+
+- onModeChange
+  Changes between login/register.
+
+- onSubmit
+  Sends form data to App.jsx.
+
+- message
+  Shows auth success/error message.
+
+Internal state:
+- username
+- email
+- password
+
+Function:
+handleSubmit(event)
+Prevents form reload and calls onSubmit.
+
+
+src/components/MovieCard.jsx
+----------------------------
+Displays one movie card.
+
+Props:
+- movie
+- genreName
+- liked
+- onLike
+
+Helpers:
+
+getPosterUrl(movie)
+Builds TMDB image URL or fallback image.
+
+getReleaseYear(dateString)
+Shows year.
+
+getRatingInfo(score)
+Formats movie rating.
+
+State:
+- animating
+  Controls like button animation.
+
+Function:
+handleLike()
+Starts animation and calls onLike from App.jsx.
+
+Connection:
+MovieCard does not call the API directly.
+It tells App.jsx when user clicks like.
+
+
+src/components/AdminDashboard.jsx
+---------------------------------
+Admin dashboard UI.
+
+Props:
+- stats
+- databaseInfo
+- users
+- movies
+- selectedMovie
+- selectedUser
+- selectedUserDetails
+- message
+- onRefresh
+- onDeleteMovie
+- onSelectUser
+- onDeleteUser
+- onEditMovie
+- onSaveMovie
+- onCloseEditor
+
+Main parts:
+- Stats cards
+- Database information
+- Users table
+- Selected user details
+- Movies table
+- Movie editor
+
+Movie table now shows:
+- Title
+- TMDB ID
+- Rating
+- Likes count
+- Liked by list
+- Actions
+
+Liked by list is read from:
+  movie.likedBy
+
+The backend populates:
+  likedBy.userId.username
+  likedBy.userId.email
+
+MovieEditor component:
+- Lets admin edit title, overview, rating, likes count, release date, language,
+  and popularity.
+- Calls onSave(movie._id, draft).
+
+
+src/components/SkeletonGrid.jsx
+-------------------------------
+Displays loading placeholder movie cards.
+Used when movie data is loading.
+
+
+5. BACKEND FOLDER: backend
+--------------------------
+
+backend/server.js
+-----------------
+Backend entry point.
+
+Flow:
+1. Loads .env.
+2. Imports Express app from app.js.
+3. Reads PORT and MONGODB_URI.
+4. Calls prepareDatabase().
+5. Starts Express server.
+
+prepareDatabase()
+Tries to connect to MongoDB.
+
+If MongoDB connects:
+- USE_DEMO_DATA=false
+- Seeds default admin if needed.
+
+If MongoDB fails in development:
+- USE_DEMO_DATA=true
+- Backend uses demoRoutes as fallback.
+
+In your current setup:
+- MongoDB local works.
+- USE_DEMO_DATA=false.
+- Normal routes are used.
+
+
+backend/app.js
+--------------
+Creates and configures the Express application.
+
+Middleware:
+- helmet
+  Security headers.
+
+- cors
+  Allows frontend origins from CLIENT_ORIGIN.
+
+- express.json
+  Parses JSON request bodies.
+
+- morgan
+  Logs HTTP requests.
+
+- express-rate-limit
+  Protects endpoints from too many requests.
+
+Routes:
+- GET /api/health
+- /api/auth
+- /api/movies
+- /api/users
+- /api/admin
+
+Fallback:
+- If USE_DEMO_DATA=true, /api uses demoRoutes.
+
+Error handlers:
+- notFound
+- errorHandler
+
+
+6. BACKEND CONFIG
+-----------------
+
+backend/config/db.js
+--------------------
+MongoDB connection helper.
+
+Function:
+connectDatabase(connectionString)
+
+It:
+- Validates MONGODB_URI.
+- Connects Mongoose to MongoDB.
+- Sets timeout and pool options.
+- Throws if connection fails.
+
+
+backend/config/seedAdmin.js
+---------------------------
+Creates the default admin account in development.
+
+Function:
+seedDefaultAdmin()
+
+Behavior:
+- Skips seeding in production.
+- Checks if admin@cineverse.local exists.
+- If not, creates:
+  username: Admin
+  email: admin@cineverse.local
+  password: Admin123!
+  role: admin
+
+
+7. BACKEND MODELS
+-----------------
+
+backend/models/User.js
+----------------------
+MongoDB users collection schema.
+
+Fields:
+- username
+- email
+- password
+- role
+- likedMovies
+- createdAt
+- updatedAt
+
+Important behavior:
+- password is hashed before save using bcrypt.
+- comparePassword(candidatePassword) compares login password with hash.
+
+Relations:
+- likedMovies contains ObjectIds referencing Movie documents.
+
+
+backend/models/Movie.js
+-----------------------
+MongoDB movies collection schema.
+
+Fields:
+- tmdbId
+- title
+- poster_path
+- backdrop_path
+- overview
+- genre_ids
+- vote_average
+- likesCount
+- release_date
+- original_language
+- popularity
+- likedBy
+- createdAt
+- updatedAt
+
+likedBy structure:
+- userId
+  ObjectId reference to User.
+
+- userEmail
+  Email snapshot of the user who liked the movie.
+
+Important:
+- There is no review/comment field.
+- The app does not support comments.
+
+Indexes:
+- tmdbId unique
+- title/overview text search
+- genre_ids
+- vote_average
+- popularity
+- release_date
+- likedBy.userId
+
+
+8. BACKEND MIDDLEWARE
+---------------------
+
+backend/middleware/auth.js
+--------------------------
+Authentication and authorization.
+
+signToken(user)
+Creates JWT token with:
+- user id
+- role
+- email
+
+protect(req, res, next)
+Requires Authorization header.
+Verifies JWT token.
+Loads user from MongoDB.
+Stores user in req.user.
+
+requireRole(...roles)
+Allows route only if req.user.role is in roles.
+Used for admin routes.
+
+optionalAuth(req, res, next)
+Reads token if present but does not require it.
+Used for movie listing.
+
+
+backend/middleware/validation.js
+--------------------------------
+Validation helpers.
+
+validateObjectId(paramName)
+Checks if URL param is a valid MongoDB ObjectId.
+
+validateNumericId(paramName)
+Checks if URL param is numeric.
+
+sanitizeString(input, maxLength)
+Trims text, limits size, and removes angle brackets.
+
+
+backend/middleware/errorHandler.js
+----------------------------------
+Central error handling.
+
+notFound(req, res)
+Returns 404 for unknown route.
+
+errorHandler(error, req, res, next)
+Returns JSON error response.
+In development, includes stack trace.
+
+
+9. BACKEND SERVICES
+-------------------
+
+backend/services/tmdb.js
+------------------------
+Handles TMDB API calls.
+
+Constants:
+- TMDB_BASE_URL
+- responseCache
+- pendingRequests
+
+Functions:
+
+cacheKey(path, params)
+Creates a cache key for requests.
+
+cachedRequest(key, loader, ttl)
+Caches successful responses and prevents duplicate simultaneous requests.
+
+tmdbFetch(path, params)
+Calls TMDB API with TMDB_API_KEY.
+Throws if TMDB returns an error.
+
+normalizeMovie(movie)
+Converts TMDB movie format into app format:
+- tmdbId
+- title
+- poster_path
+- backdrop_path
+- overview
+- genre_ids
+- vote_average
+- release_date
+- original_language
+- popularity
+
+getGenreCatalog()
+Fetches TMDB genre list.
+Cached for 24 hours.
+
+fetchMoviePage({ page, search, sort })
+If search exists:
+- calls /search/movie
+
+If no search:
+- calls /discover/movie
+
+Sort mapping:
+- popularity -> popularity.desc
+- rating -> vote_average.desc
+- year -> primary_release_date.desc
+
+fetchMovieDetails(tmdbId)
+Fetches one movie by TMDB id.
+
+
+backend/services/movieCatalog.js
+--------------------------------
+Main movie business logic.
+
+upsertMovies(movies)
+Creates or updates movies in MongoDB by tmdbId.
+Used when user likes a TMDB movie that is not yet stored.
+
+buildGenreNameLookup(genres)
+Creates a Map of genre ID to genre name.
+
+fetchMoviesFromApi({ page, limit, search, genre, sort, genres })
+Fetches movies from TMDB.
+Supports paging and large limits.
+
+attachMovieSocialData(movies)
+Checks MongoDB for already persisted movies.
+Adds:
+- _id
+- likesCount
+- likedBy
+
+This lets TMDB movies display local like data.
+
+listMovies({ page, limit, search, genre, sort })
+Main function for GET /api/movies.
+It:
+1. Gets genres.
+2. Fetches movies from TMDB.
+3. Attaches MongoDB social data.
+4. Returns movies and pagination.
+
+getMovieByIdentifier(identifier)
+Accepts:
+- MongoDB ObjectId
+- TMDB numeric id
+
+If movie exists in MongoDB:
+- returns it.
+
+If movie does not exist:
+- fetches details from TMDB.
+- saves movie to MongoDB.
+- returns new MongoDB movie.
+
+toggleLike(userId, identifier)
+Main like/unlike function.
+
+Like flow:
+1. Find user.
+2. Find or create movie.
+3. Check if user already liked it.
+4. If not liked:
+   - Add movie ObjectId to user.likedMovies.
+   - Increment movie.likesCount.
+   - Add user to movie.likedBy.
+5. If already liked:
+   - Remove movie ObjectId from user.likedMovies.
+   - Decrement movie.likesCount.
+   - Remove user from movie.likedBy.
+6. Save user.
+7. Return updated movie.
+
+buildProfile(userId)
+Loads user profile and populates likedMovies.
+
+buildRecommendations(userId, limit)
+Creates recommendations from liked movie genres.
+If user has no liked genres, falls back to popular stored movies.
+
+adminStats()
+Returns:
+- totalUsers
+- totalMovies
+- totalLikes
+
+No reviews are counted.
+
+seedCatalog()
+Currently disabled because movie catalog comes from TMDB and MongoDB stores
+interactions.
+
+
+10. BACKEND ROUTES
+------------------
+
+backend/routes/authRoutes.js
+----------------------------
+Authentication routes.
+
+POST /api/auth/register
+Validates username, email, password.
+Checks if email exists.
+Creates user in MongoDB.
+Hashes password through User model pre-save hook.
+Returns token and user info.
+
+POST /api/auth/login
+Validates email/password.
+Finds user by email.
+Compares password with bcrypt.
+Returns token and user info.
+
+GET /api/auth/me
+Protected route.
+Returns current authenticated user.
+
+
+backend/routes/userRoutes.js
+----------------------------
+User profile route.
+
+GET /api/users/profile
+Protected route.
+Uses buildProfile().
+Returns user data and likedMovies.
+
+
+backend/routes/movieRoutes.js
+-----------------------------
+Movie routes.
+
+GET /api/movies
+Calls listMovies().
+Returns TMDB movies with MongoDB like data attached.
+
+Query params:
+- page
+- limit
+- search
+- genre
+- sort
+
+GET /api/movies/recommended
+Protected route.
+Calls buildRecommendations().
+
+GET /api/movies/:id
+Gets movie by MongoDB ObjectId or TMDB id.
+
+POST /api/movies
+Admin only.
+Creates or updates a movie by tmdbId.
+
+POST /api/movies/:id/like
+Protected route.
+Calls toggleLike().
+
+
+backend/routes/adminRoutes.js
+-----------------------------
+Admin-only routes.
+All routes use:
+- protect
+- requireRole('admin')
+
+GET /api/admin/stats
+Returns total users, movies, likes.
+
+GET /api/admin/database-info
+Returns database name, collection names, and counts.
+
+GET /api/admin/users
+Returns all users without passwords.
+
+GET /api/admin/users/:id
+Returns selected user and populated likedMovies.
+
+DELETE /api/admin/users/:id
+Deletes user from MongoDB.
+Also updates all movies liked by this user:
+- decrement likesCount
+- remove user from likedBy
+
+GET /api/admin/movies
+Returns stored movies.
+Populates likedBy.userId so admin dashboard can show username and email.
+
+PUT /api/admin/movies/:id
+Updates editable movie fields.
+
+DELETE /api/admin/movies/:id
+Deletes movie from MongoDB.
+Also removes that movie from all users.likedMovies.
+
+
+backend/routes/demoRoutes.js
+----------------------------
+Fallback routes used only if MongoDB is unavailable in development.
+
+Current normal app does not use this because MongoDB local is connected.
+
+Purpose:
+- Let the app run with TMDB data even when MongoDB is down.
+- Store users, likes, and movies in memory only.
+
+
+11. BACKEND UTILITY FILES
+-------------------------
+
+backend/test-db.js
+------------------
+Tests MongoDB connection.
+Prints database name, host, and collection names.
+
+
+backend/diagnose.js
+-------------------
+Diagnostic script.
+Checks:
+- environment variables
+- required files
+- MongoDB connection
+- dependencies
+
+
+12. MONGODB COLLECTIONS
+-----------------------
+
+Current collections:
+- users
+- movies
+
+Removed collection:
+- reviews
+
+
+users collection
+----------------
+Created by:
+- POST /api/auth/register
+- seedDefaultAdmin()
+
+Deleted by:
+- DELETE /api/admin/users/:id
+
+Important fields:
+- username
+- email
+- password
+- role
+- likedMovies
+
+When a user likes a movie:
+- movie ObjectId is added to likedMovies.
+
+When user unlikes:
+- movie ObjectId is removed from likedMovies.
+
+When admin deletes user:
+- user document is deleted.
+- all movie likedBy entries for this user are removed.
+- likesCount is decreased for liked movies.
+
+
+movies collection
+-----------------
+Created by:
+- User liking a TMDB movie for the first time.
+- Admin creating a movie.
+
+Updated by:
+- User like/unlike.
+- Admin edit movie.
+
+Deleted by:
+- Admin delete movie.
+
+Important fields:
+- tmdbId
+- title
+- poster_path
+- backdrop_path
+- overview
+- genre_ids
+- vote_average
+- likesCount
+- release_date
+- original_language
+- popularity
+- likedBy
+
+likedBy stores the list of users who liked the movie:
+- userId
+- userEmail
+
+There is no review/comment column.
+
+
+13. COMPLETE USER FLOW
+----------------------
+
+Register:
+Frontend AuthPanel -> App.handleAuthSubmit -> POST /api/auth/register
+-> authRoutes -> User.create -> MongoDB users collection
+-> token returned -> frontend saves session.
+
+Login:
+AuthPanel -> App.handleAuthSubmit -> POST /api/auth/login
+-> authRoutes -> compare password -> token returned -> frontend saves session.
+
+Load movies:
+App useEffect -> GET /api/movies
+-> movieRoutes -> listMovies()
+-> TMDB API fetch
+-> attach MongoDB likes
+-> frontend renders MovieCard list.
+
+Like movie:
+MovieCard button -> App.handleLikeMovie
+-> POST /api/movies/:id/like
+-> movieRoutes -> toggleLike()
+-> if movie not in MongoDB, fetch from TMDB and create movie
+-> update users.likedMovies
+-> update movies.likesCount
+-> update movies.likedBy
+-> return updated movie
+-> frontend updates card and profile.
+
+Unlike movie:
+Same endpoint.
+toggleLike detects movie is already liked.
+It removes movie from user and removes user from movie.likedBy.
+
+
+14. COMPLETE ADMIN FLOW
+-----------------------
+
+Admin login:
+POST /api/auth/login with admin account.
+Frontend detects role = admin.
+
+Dashboard load:
+App loads:
+- /api/admin/stats
+- /api/admin/database-info
+- /api/admin/users
+- /api/admin/movies
+
+Admin selects user:
+AdminDashboard email click -> App.handleSelectAdminUser
+-> GET /api/admin/users/:id
+-> backend returns user + likedMovies.
+
+Admin deletes user:
+AdminDashboard Delete user -> App.handleDeleteAdminUser
+-> DELETE /api/admin/users/:id
+-> backend:
+   - finds user
+   - decrements likesCount in liked movies
+   - pulls user from movies.likedBy
+   - deletes user from users collection
+-> frontend refreshes admin data.
+
+Admin sees movie likes:
+AdminDashboard movies table reads each movie.likedBy.
+Backend populates likedBy.userId with username/email.
+
+Admin deletes movie:
+AdminDashboard Delete movie -> DELETE /api/admin/movies/:id
+-> backend deletes movie
+-> backend removes movie id from all users.likedMovies.
+
+
+15. DATA CONNECTION SUMMARY
+---------------------------
+
+Frontend calls backend through:
+  src/lib/api.js
+
+Backend routes call services:
+  routes/movieRoutes.js -> services/movieCatalog.js
+  routes/authRoutes.js -> models/User.js
+  routes/adminRoutes.js -> models/User.js and models/Movie.js
+
+Services call external API:
+  services/movieCatalog.js -> services/tmdb.js -> TMDB API
+
+Backend writes MongoDB through models:
+  models/User.js
+  models/Movie.js
+
+Admin dashboard displays MongoDB data from:
+  /api/admin/users
+  /api/admin/users/:id
+  /api/admin/movies
+
+
+16. CURRENT IMPORTANT BEHAVIOR
+------------------------------
+
+The app now matches these requirements:
+
+- New registered users appear in MongoDB users collection.
+- Admin-deleted users are removed from MongoDB users collection.
+- Liked movies are added to MongoDB movies collection if not already present.
+- Existing movies are not duplicated when liked.
+- Existing movies only update likesCount and likedBy.
+- movies.likedBy shows which users liked each movie.
+- Admin dashboard shows liked users per movie.
+- MongoDB Compass shows the same data.
+- No review/comment feature exists.
+- No review/comment columns are used in movies.
+- No reviews collection is required.
+
+
+17. HOW TO RUN
+--------------
+
+Start MongoDB locally.
+
+Then run:
+
+  npm run dev
+
+Or separately:
+
+  npm run server
+  npm run dev:client -- --host 127.0.0.1
+
+Open:
+
+  http://127.0.0.1:5173
+
+
+18. HOW TO VERIFY
+-----------------
+
+Run:
+
+  npm run test:db
+  npm run test:like
+  npm run build
+
+Expected:
+- MongoDB connection succeeds.
+- Like/unlike flow succeeds.
+- Frontend build succeeds.
+
+
+19. ADMIN CREDENTIALS
+---------------------
+
+Email:
+  admin@cineverse.local
+
+Password:
+  Admin123!
+
+
+20. IMPORTANT NOTE
+------------------
+
+Do not display password hashes in the admin dashboard.
+The app correctly excludes passwords from admin user responses.
+
+Do not add comment/review fields again unless the app also adds a real comment
+feature in the UI and backend.
+
+21. GITHUB & CONTRIBUTING
+-------------------------
+
+- **Repository files to add:** add a `LICENSE` (MIT recommended) and a `CONTRIBUTING.md` when accepting external contributions.
+- **.gitignore suggestions:** at minimum ignore `node_modules/`, `.env`, `dist/`, and build artifacts.
+- **Commit guidance:** Use clear, concise commit messages. Example:
+
+```bash
+git add .
+git commit -m "chore: prepare project for GitHub (README + docs)"
+git push origin main
+```
+
+If you want, I can create `CONTRIBUTING.md` and a `LICENSE` file for you.
