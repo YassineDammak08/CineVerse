@@ -36,8 +36,10 @@ router.get('/', optionalAuth, async (req, res, next) => {
 
 router.get('/recommended', protect, async (req, res, next) => {
   try {
-    const movies = await buildRecommendations(req.user._id);
-    res.json({ movies: movies.map((movie) => movie.toObject()) });
+    const page = Number(req.query.page || 1);
+    const limit = Number(req.query.limit || 20);
+    const data = await buildRecommendations(req.user.id, { page, limit });
+    res.json(data);
   } catch (error) {
     next(error);
   }
@@ -65,15 +67,7 @@ router.post('/', protect, requireRole('admin'), async (req, res, next) => {
       return;
     }
 
-    const movie = await Movie.findOneAndUpdate(
-      { tmdbId: parsed.data.tmdbId },
-      {
-        $set: parsed.data,
-        $setOnInsert: { likesCount: 0 },
-      },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
-    );
-
+    const movie = await Movie.upsert(parsed.data);
     res.status(201).json({ movie });
   } catch (error) {
     next(error);
@@ -82,7 +76,7 @@ router.post('/', protect, requireRole('admin'), async (req, res, next) => {
 
 router.post('/:id/like', protect, async (req, res, next) => {
   try {
-    const result = await toggleLike(req.user._id, req.params.id);
+    const result = await toggleLike(req.user.id, req.params.id);
     res.json(result);
   } catch (error) {
     next(error);

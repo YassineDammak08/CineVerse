@@ -22,7 +22,7 @@ const movieStore = new Map();
 
 const users = [
   {
-    _id: 'demo-admin',
+    id: 'demo-admin',
     username: 'Admin',
     email: 'admin@cineverse.local',
     role: 'admin',
@@ -31,25 +31,35 @@ const users = [
 ];
 
 function tokenFor(user) {
-  return Buffer.from(user._id).toString('base64url');
+  return Buffer.from(user.id).toString('base64url');
 }
 
 function publicUser(user) {
   return {
-    id: user._id,
-    _id: user._id,
+    id: user.id,
     username: user.username,
     email: user.email,
     role: user.role,
   };
 }
 
+function likedByForMovie(movie) {
+  return users
+    .filter((user) => user.likedMovieIds.includes(movie.id))
+    .map((user) => ({
+      userId: user.id,
+      userEmail: user.email,
+      user: publicUser(user),
+    }));
+}
+
 function normalizeMovie(movie) {
   const tmdbId = movie.tmdbId || movie.id;
   const stored = movieStore.get(String(tmdbId));
+  const id = stored?.id || `tmdb-${tmdbId}`;
 
   return {
-    _id: stored?._id || `tmdb-${tmdbId}`,
+    id,
     tmdbId,
     title: movie.title || movie.name || 'Untitled',
     poster_path: movie.poster_path || '',
@@ -61,6 +71,7 @@ function normalizeMovie(movie) {
     original_language: movie.original_language || 'en',
     popularity: Number(movie.popularity) || 0,
     likesCount: stored?.likesCount || 0,
+    likedBy: stored ? likedByForMovie(stored) : [],
   };
 }
 
@@ -106,7 +117,7 @@ async function loadGenres() {
   return cachedGenres;
 }
 
-async function fetchMoviePage({ page, search, sort }) {
+async function fetchMoviePage({ page, search, sort, withGenres = '' }) {
   if (search) {
     return tmdbFetch('/search/movie', {
       language: 'en-US',
@@ -128,6 +139,7 @@ async function fetchMoviePage({ page, search, sort }) {
     include_adult: 'false',
     include_video: 'false',
     sort_by: sortMap[sort] || sortMap.popularity,
+    ...(withGenres ? { with_genres: withGenres } : {}),
   });
 }
 
@@ -199,7 +211,7 @@ function getUserFromRequest(req) {
 
   try {
     const id = Buffer.from(token, 'base64url').toString('utf8');
-    return users.find((user) => user._id === id) || null;
+    return users.find((user) => user.id === id) || null;
   } catch {
     return null;
   }
@@ -239,9 +251,10 @@ function profileFor(user) {
 router.get('/health', (req, res) => {
   res.json({
     status: 'ok',
+    engine: 'demo-memory',
     database: 'demo-memory',
     source: 'tmdb',
-    message: 'Running with TMDB API data because MongoDB is unavailable.',
+    message: 'Running with TMDB API data because PostgreSQL is unavailable.',
     timestamp: new Date().toISOString(),
   });
 });
@@ -261,7 +274,7 @@ router.post('/auth/register', (req, res) => {
   }
 
   const user = {
-    _id: `demo-user-${Date.now()}`,
+    id: `demo-user-${Date.now()}`,
     username,
     email,
     role: 'user',
@@ -294,24 +307,52 @@ router.get('/users/profile', requireDemoUser, (req, res) => {
 
 router.get('/movies/recommended', requireDemoUser, async (req, res, next) => {
   try {
-    if (storedMovies().length < 20) {
-      await fetchMovies({ page: 1, limit: 40, sort: 'popularity' });
+    const genres = await loadGenres();
+    const genreNameById = new Map(genres.map((g) => [g.id, g.name]));
+    const likedMovies = profileFor(req.demoUser).likedMovies;
+    const genreCounts = new Map();
+    const likedTmdbIds = new Set(likedMovies.map((m) => Number(m.tmdbId)));
+
+    likedMovies.forEach((movie) => {
+      (movie.genre_ids || []).forEach((id) => {
+        genreCounts.set(Number(id), (genreCounts.get(Number(id)) || 0) + 1);
+      });
+    });
+
+    const likedGenres = Array.from(genreCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([id, count]) => ({ id, name: genreNameById.get(id) || `Genre ${id}`, count }));
+
+    if (!likedGenres.length) {
+      res.json({ movies: [], likedGenres: [], page: 1, totalPages: 1, totalResults: 0 });
+      return;
     }
 
-    const likedGenres = new Set(
-      profileFor(req.demoUser).likedMovies.flatMap((movie) => movie.genre_ids || []),
-    );
+    const page = Math.max(1, Number(req.query.page || 1));
+    const limit = Math.max(1, Math.min(60, Number(req.query.limit || 20)));
+    const withGenres = likedGenres.map((g) => g.id).slice(0, 6).join('|');
+    const data = await fetchMoviePage({ page, sort: 'popularity', withGenres });
+    const recommended = (data.results || [])
+      .map(normalizeMovie)
+      .filter((movie) => !likedTmdbIds.has(Number(movie.tmdbId)))
+      .map((movie) => ({
+        ...movie,
+        matchedGenres: (movie.genre_ids || [])
+          .filter((id) => genreCounts.has(Number(id)))
+          .map((id) => genreNameById.get(Number(id)))
+          .filter(Boolean),
+      }))
+      .slice(0, limit);
 
-    const recommended = storedMovies()
-      .filter((movie) => !req.demoUser.likedMovieIds.includes(movie._id))
-      .sort((a, b) => {
-        const genreScore = Number((b.genre_ids || []).some((id) => likedGenres.has(id)))
-          - Number((a.genre_ids || []).some((id) => likedGenres.has(id)));
-        return genreScore || b.popularity - a.popularity || b.vote_average - a.vote_average;
-      })
-      .slice(0, 12);
+    rememberMovies(recommended);
 
-    res.json({ movies: recommended });
+    res.json({
+      movies: recommended,
+      likedGenres,
+      page,
+      totalPages: Math.min(MAX_TMDB_PAGE, Number(data.total_pages || 1)),
+      totalResults: Number(data.total_results || recommended.length),
+    });
   } catch (error) {
     next(error);
   }
@@ -345,18 +386,18 @@ router.get('/movies/:id', async (req, res, next) => {
 router.post('/movies/:id/like', requireDemoUser, async (req, res, next) => {
   try {
     const movie = await findMovie(req.params.id);
-    const isLiked = req.demoUser.likedMovieIds.includes(movie._id);
+    const isLiked = req.demoUser.likedMovieIds.includes(movie.id);
 
     if (isLiked) {
-      req.demoUser.likedMovieIds = req.demoUser.likedMovieIds.filter((id) => id !== movie._id);
+      req.demoUser.likedMovieIds = req.demoUser.likedMovieIds.filter((id) => id !== movie.id);
       movie.likesCount = Math.max(0, movie.likesCount - 1);
     } else {
-      req.demoUser.likedMovieIds.push(movie._id);
+      req.demoUser.likedMovieIds.push(movie.id);
       movie.likesCount += 1;
     }
 
     rememberMovies([movie]);
-    res.json({ liked: !isLiked, movie });
+    res.json({ liked: !isLiked, movie: { ...movie, likedBy: likedByForMovie(movie) } });
   } catch (error) {
     next(error);
   }
@@ -374,7 +415,6 @@ router.get('/admin/stats', requireDemoUser, requireDemoAdmin, async (req, res, n
         totalUsers: users.length,
         totalMovies: movies.length,
         totalLikes: movies.reduce((sum, movie) => sum + (movie.likesCount || 0), 0),
-        totalReviews: 0,
       },
     });
   } catch (error) {
@@ -385,9 +425,11 @@ router.get('/admin/stats', requireDemoUser, requireDemoAdmin, async (req, res, n
 router.get('/admin/database-info', requireDemoUser, requireDemoAdmin, (req, res) => {
   res.json({
     database: {
+      engine: 'Demo Memory',
       name: 'demo-memory-tmdb',
-      collections: ['users', 'tmdbMovies'],
-      counts: { users: users.length, movies: storedMovies().length, reviews: 0 },
+      tables: ['users', 'movies'],
+      collections: ['users', 'movies'],
+      counts: { users: users.length, movies: storedMovies().length },
     },
   });
 });
@@ -397,43 +439,45 @@ router.get('/admin/users', requireDemoUser, requireDemoAdmin, (req, res) => {
 });
 
 router.get('/admin/users/:id', requireDemoUser, requireDemoAdmin, (req, res) => {
-  const user = users.find((item) => item._id === req.params.id);
+  const user = users.find((item) => item.id === req.params.id);
   if (!user) {
     res.status(404).json({ message: 'User not found' });
     return;
   }
 
-  res.json({ user: publicUser(user), likedMovies: profileFor(user).likedMovies, reviews: [] });
+  res.json({ user: publicUser(user), likedMovies: profileFor(user).likedMovies });
 });
 
 router.delete('/admin/users/:id', requireDemoUser, requireDemoAdmin, (req, res) => {
-  const index = users.findIndex((item) => item._id === req.params.id);
+  const index = users.findIndex((item) => item.id === req.params.id);
   if (index === -1) {
     res.status(404).json({ message: 'User not found' });
     return;
   }
 
-  if (users[index]._id === req.demoUser._id) {
+  if (users[index].id === req.demoUser.id) {
     res.status(400).json({ message: 'You cannot delete your own admin account' });
     return;
   }
 
-  users.splice(index, 1);
+  const [deletedUser] = users.splice(index, 1);
+  (deletedUser.likedMovieIds || []).forEach((movieId) => {
+    for (const movie of movieStore.values()) {
+      if (movie.id === movieId) {
+        movie.likesCount = Math.max(0, (movie.likesCount || 0) - 1);
+      }
+    }
+  });
   res.json({ message: 'User deleted' });
-});
-
-router.delete('/admin/reviews/:id', requireDemoUser, requireDemoAdmin, (req, res) => {
-  res.json({ message: 'Review deleted' });
 });
 
 router.get('/admin/movies', requireDemoUser, requireDemoAdmin, async (req, res, next) => {
   try {
-    if (storedMovies().length === 0) {
-      await fetchMovies({ page: 1, limit: 40, sort: 'popularity' });
-    }
+    const likedMovies = storedMovies()
+      .filter((movie) => (movie.likesCount || 0) > 0)
+      .map((movie) => ({ ...movie, likedBy: likedByForMovie(movie) }));
 
-    const movies = storedMovies();
-    res.json({ movies: movies.slice(0, 100), page: 1, totalPages: 1, total: movies.length });
+    res.json({ movies: likedMovies.slice(0, 100), page: 1, totalPages: 1, total: likedMovies.length });
   } catch (error) {
     next(error);
   }
@@ -455,7 +499,7 @@ router.delete('/admin/movies/:id', requireDemoUser, requireDemoAdmin, async (req
     const movie = await findMovie(req.params.id);
     movieStore.delete(String(movie.tmdbId));
     users.forEach((user) => {
-      user.likedMovieIds = user.likedMovieIds.filter((id) => id !== movie._id);
+      user.likedMovieIds = user.likedMovieIds.filter((id) => id !== movie.id);
     });
     res.json({ message: 'Movie removed from local demo cache' });
   } catch (error) {

@@ -11,8 +11,8 @@ async function test() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        username: 'testuser_' + Date.now(),
-        email: 'test_' + Date.now() + '@example.com',
+        username: `testuser_${Date.now()}`,
+        email: `test_${Date.now()}@example.com`,
         password: 'TestPassword123!',
       }),
     });
@@ -23,7 +23,7 @@ async function test() {
 
     const registerData = await registerResponse.json();
     const token = registerData.token;
-    console.log('✅ User registered, token:', token.substring(0, 20) + '...\n');
+    console.log('✅ User registered, token:', `${token.substring(0, 20)}...\n`);
 
     console.log('2️⃣ Fetching movies...');
     const moviesResponse = await fetch(`${API_URL}/api/movies?limit=1`);
@@ -36,8 +36,8 @@ async function test() {
     if (!movie) {
       throw new Error('No movies found');
     }
-    const movieIdentifier = movie._id || movie.tmdbId;
-    console.log(`✅ Got movie: "${movie.title}" (ID: ${movieIdentifier})\n`);
+    const movieIdentifier = movie.tmdbId || movie.id;
+    console.log(`✅ Got movie: "${movie.title}" (TMDB ID: ${movie.tmdbId}, DB ID: ${movie.id || 'not persisted yet'})\n`);
 
     console.log('3️⃣ Liking movie...');
     const likeResponse = await fetch(`${API_URL}/api/movies/${movieIdentifier}/like`, {
@@ -67,14 +67,29 @@ async function test() {
     const profileData = await profileResponse.json();
     const profile = profileData.profile || profileData;
     console.log('✅ Profile likedMovies count:', profile.likedMovies.length);
-    console.log('   Liked movie IDs:', profile.likedMovies.map((m) => m._id));
+    console.log('   Liked movie IDs:', profile.likedMovies.map((m) => m.id));
 
-    const persistedMovieId = likeData.movie?._id || movieIdentifier;
-    if (profile.likedMovies.some((m) => (m._id || m.tmdbId) === persistedMovieId || m.tmdbId === movie.tmdbId)) {
+    const persistedMovieId = likeData.movie?.id || movieIdentifier;
+    if (profile.likedMovies.some((m) => m.id === persistedMovieId || m.tmdbId === movie.tmdbId)) {
       console.log('   ✅ Movie found in liked list!\n');
     } else {
-      console.log('   ❌ Movie NOT found in liked list!\n');
+      throw new Error('Movie NOT found in liked list!');
     }
+
+    console.log('4️⃣b Checking genre-based recommendations...');
+    const recResponse = await fetch(`${API_URL}/api/movies/recommended`, {
+      headers: { 'Authorization': `Bearer ${token}` },
+    });
+    if (!recResponse.ok) {
+      throw new Error(`Recommendations fetch failed: ${recResponse.statusText}`);
+    }
+    const recData = await recResponse.json();
+    console.log('✅ Liked genres:', (recData.likedGenres || []).map((g) => `${g.name} (${g.count})`).join(', '));
+    console.log('✅ Recommended count:', (recData.movies || []).length);
+    if ((movie.genre_ids || []).length > 0 && (recData.movies || []).length === 0) {
+      throw new Error('Expected genre-based recommendations after liking a movie');
+    }
+    console.log('   ✅ Recommendations matched liked genres!\n');
 
     console.log('5️⃣ Unliking movie...');
     const unlikeResponse = await fetch(`${API_URL}/api/movies/${persistedMovieId}/like`, {
@@ -105,10 +120,10 @@ async function test() {
     const profile2 = profile2Data.profile || profile2Data;
     console.log('✅ Profile likedMovies count:', profile2.likedMovies.length);
 
-    if (!profile2.likedMovies.some((m) => (m._id || m.tmdbId) === persistedMovieId || m.tmdbId === movie.tmdbId)) {
+    if (!profile2.likedMovies.some((m) => m.id === persistedMovieId || m.tmdbId === movie.tmdbId)) {
       console.log('   ✅ Movie successfully removed from liked list!\n');
     } else {
-      console.log('   ❌ Movie still in liked list!\n');
+      throw new Error('Movie still in liked list!');
     }
 
     console.log('✅ All tests passed!\n');

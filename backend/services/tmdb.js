@@ -2,10 +2,6 @@ const TMDB_BASE_URL = 'https://api.themoviedb.org/3';
 const responseCache = new Map();
 const pendingRequests = new Map();
 
-function cacheKey(path, params) {
-  return `${path}?${new URLSearchParams(params).toString()}`;
-}
-
 async function cachedRequest(key, loader, ttl = 5 * 60 * 1000) {
   const cached = responseCache.get(key);
   if (cached && cached.expiresAt > Date.now()) {
@@ -47,7 +43,9 @@ async function tmdbFetch(path, params = {}) {
 
   const response = await fetch(url);
   if (!response.ok) {
-    throw new Error(`TMDB request failed with status ${response.status}`);
+    const error = new Error(`TMDB request failed with status ${response.status}`);
+    error.statusCode = response.status === 404 ? 404 : 502;
+    throw error;
   }
 
   return response.json();
@@ -79,7 +77,7 @@ export async function getGenreCatalog() {
   );
 }
 
-export async function fetchMoviePage({ page = 1, search = '', sort = 'popularity' }) {
+export async function fetchMoviePage({ page = 1, search = '', sort = 'popularity', withGenres = '' }) {
   if (search) {
     return tmdbFetch('/search/movie', {
       language: 'en-US',
@@ -101,13 +99,10 @@ export async function fetchMoviePage({ page = 1, search = '', sort = 'popularity
     include_adult: 'false',
     include_video: 'false',
     sort_by: sortMap[sort] || sortMap.popularity,
+    ...(withGenres ? { with_genres: withGenres } : {}),
   });
 }
 
 export async function fetchMovieDetails(tmdbId) {
   return tmdbFetch(`/movie/${tmdbId}`, { language: 'en-US' });
-}
-
-export function movieCacheKey(path, params) {
-  return cacheKey(path, params);
 }

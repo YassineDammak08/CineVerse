@@ -1,11 +1,14 @@
-import mongoose from 'mongoose';
-import Movie from '../models/Movie.js';
+import { withTransaction } from '../config/db.js';
+import Movie, { formatMovie } from '../models/Movie.js';
 import User from '../models/User.js';
+import { isValidUuid } from '../middleware/validation.js';
 import { fetchMovieDetails, fetchMoviePage, getGenreCatalog, normalizeMovie } from './tmdb.js';
 
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 2000;
 const API_PAGE_SIZE = 20;
+const MAX_TMDB_DISCOVER_PAGE = 500;
+const MAX_RECOMMENDATION_LIMIT = 60;
 
 const FALLBACK_GENRES = [
   { id: 28, name: 'Action' },
@@ -17,32 +20,10 @@ const FALLBACK_GENRES = [
   { id: 53, name: 'Thriller' },
 ];
 
-async function upsertMovies(movies) {
-  if (!movies.length) {
-    return [];
-  }
-
-  const records = await Promise.all(movies.map((movie) => Movie.findOneAndUpdate(
-    { tmdbId: movie.tmdbId },
-    {
-      $set: {
-        tmdbId: movie.tmdbId,
-        title: movie.title,
-        poster_path: movie.poster_path,
-        backdrop_path: movie.backdrop_path,
-        overview: movie.overview,
-        genre_ids: movie.genre_ids,
-        vote_average: movie.vote_average,
-        release_date: movie.release_date,
-        original_language: movie.original_language,
-        popularity: movie.popularity,
-      },
-      $setOnInsert: { likesCount: 0 },
-    },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
-  )));
-
-  return records;
+function createHttpError(message, statusCode) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
 }
 
 function buildGenreNameLookup(genres) {
@@ -65,15 +46,16 @@ async function fetchMoviesFromApi({ page = 1, limit = DEFAULT_PAGE_SIZE, search 
   const matchedGenre = genre && genre !== 'All'
     ? genres.find((item) => item.name === genre)
     : null;
+  const discoverGenres = !search && matchedGenre ? String(matchedGenre.id) : '';
 
   while (collected.length < requestedLimit && apiPage <= totalApiPages) {
-    const response = await fetchMoviePage({ page: apiPage, search, sort });
+    const response = await fetchMoviePage({ page: apiPage, search, sort, withGenres: discoverGenres });
     totalApiPages = Number(response.total_pages || apiPage);
     totalApiResults = Number(response.total_results || 0);
 
     let normalizedMovies = (response.results || []).map(normalizeMovie);
 
-    if (matchedGenre) {
+    if (matchedGenre && search) {
       normalizedMovies = normalizedMovies.filter((movie) => (movie.genre_ids || []).includes(matchedGenre.id));
     }
 
@@ -100,19 +82,20 @@ async function attachMovieSocialData(movies) {
     return movies;
   }
 
-  const tmdbIds = movies.map((movie) => movie.tmdbId).filter(Boolean);
+  const tmdbIds = movies.map((movie) => Number(movie.tmdbId)).filter(Boolean);
   const persistedMovies = tmdbIds.length
-    ? await Movie.find({ tmdbId: { $in: tmdbIds } })
+    ? await Movie.findByTmdbIds(tmdbIds, { includeLikes: true })
     : [];
 
   const persistedByTmdbId = new Map(persistedMovies.map((movie) => [movie.tmdbId, movie]));
 
   return movies.map((movie) => {
-    const persisted = persistedByTmdbId.get(movie.tmdbId);
+    const persisted = persistedByTmdbId.get(Number(movie.tmdbId));
 
     if (!persisted) {
       return {
         ...movie,
+        id: null,
         likesCount: 0,
         likedBy: [],
       };
@@ -120,26 +103,30 @@ async function attachMovieSocialData(movies) {
 
     return {
       ...movie,
-      _id: persisted._id,
+      id: persisted.id,
       likesCount: persisted.likesCount || 0,
       likedBy: persisted.likedBy || [],
     };
   });
 }
 
-export async function listMovies({ page = 1, limit = DEFAULT_PAGE_SIZE, search = '', genre = '', sort = 'popularity' }) {
-  let genres = FALLBACK_GENRES;
+async function loadGenresSafe() {
   try {
     const remoteGenres = await getGenreCatalog();
     if (Array.isArray(remoteGenres) && remoteGenres.length > 0) {
-      genres = remoteGenres;
+      return remoteGenres;
     }
   } catch {
-    genres = FALLBACK_GENRES;
+    // Fallback to static genre catalog when TMDB genre request fails
   }
 
-  const result = await fetchMoviesFromApi({ page, limit, search, genre, sort, genres });
+  return FALLBACK_GENRES;
+}
 
+export async function listMovies({ page = 1, limit = DEFAULT_PAGE_SIZE, search = '', genre = '', sort = 'popularity' }) {
+  const genres = await loadGenresSafe();
+
+  const result = await fetchMoviesFromApi({ page, limit, search, genre, sort, genres });
   const moviesWithSocialData = await attachMovieSocialData(result.movies);
 
   return {
@@ -150,143 +137,308 @@ export async function listMovies({ page = 1, limit = DEFAULT_PAGE_SIZE, search =
   };
 }
 
-export async function getMovieByIdentifier(identifier) {
-  let movie = null;
-  const rawIdentifier = String(identifier);
-
-  if (/^\d+$/.test(rawIdentifier)) {
-    movie = await Movie.findOne({ tmdbId: Number(rawIdentifier) });
-  } else if (mongoose.Types.ObjectId.isValid(rawIdentifier)) {
-    movie = await Movie.findById(rawIdentifier);
-  }
-
-  if (movie) {
-    return movie.toObject();
-  }
-
-  const tmdbMovie = await fetchMovieDetails(rawIdentifier);
-  const normalized = normalizeMovie({
+function normalizeTmdbDetails(tmdbMovie) {
+  return normalizeMovie({
     ...tmdbMovie,
     genre_ids: Array.isArray(tmdbMovie.genres)
       ? tmdbMovie.genres.map((genre) => genre.id)
       : tmdbMovie.genre_ids,
   });
-  const created = await upsertMovies([normalized]);
-  return created[0].toObject();
+}
+
+export async function getMovieByIdentifier(identifier, { persist = false } = {}) {
+  const rawIdentifier = String(identifier || '').trim();
+
+  if (/^\d+$/.test(rawIdentifier)) {
+    const existing = await Movie.findByTmdbId(Number(rawIdentifier), { includeLikes: true });
+    if (existing) {
+      return existing;
+    }
+
+    const tmdbMovie = await fetchMovieDetails(rawIdentifier);
+    const normalized = normalizeTmdbDetails(tmdbMovie);
+    if (persist) {
+      return Movie.upsert(normalized);
+    }
+
+    return {
+      ...normalized,
+      id: null,
+      likesCount: 0,
+      likedBy: [],
+    };
+  }
+
+  if (isValidUuid(rawIdentifier)) {
+    return Movie.findById(rawIdentifier, { includeLikes: true });
+  }
+
+  return null;
 }
 
 export async function toggleLike(userId, identifier) {
   const user = await User.findById(userId);
   if (!user) {
-    throw new Error('User not found');
+    throw createHttpError('User not found', 404);
   }
 
-  let movie = await getMovieByIdentifier(identifier);
-  if (!movie) {
-    throw new Error('Movie not found');
-  }
+  const rawIdentifier = String(identifier || '').trim();
+  let existingMovie = null;
+  let tmdbMoviePayload = null;
 
-  const movieId = movie._id instanceof mongoose.Types.ObjectId ? movie._id : new mongoose.Types.ObjectId(movie._id);
-  const userObjectId = userId instanceof mongoose.Types.ObjectId ? userId : new mongoose.Types.ObjectId(userId);
-  
-  const isLiked = user.likedMovies.some((likedMovieId) => likedMovieId.toString() === movieId.toString());
-
-  if (isLiked) {
-    user.likedMovies = user.likedMovies.filter((likedMovieId) => likedMovieId.toString() !== movieId.toString());
-    const decrementedMovie = await Movie.findByIdAndUpdate(movieId, {
-      $inc: { likesCount: -1 },
-      $pull: { likedBy: { userId: userObjectId } },
-    }, { new: true });
-
-    if (decrementedMovie && decrementedMovie.likesCount <= 0) {
-      await Movie.findByIdAndDelete(movieId);
+  if (isValidUuid(rawIdentifier)) {
+    existingMovie = await Movie.findById(rawIdentifier);
+    if (!existingMovie) {
+      throw createHttpError('Movie not found', 404);
+    }
+  } else if (/^\d+$/.test(rawIdentifier)) {
+    existingMovie = await Movie.findByTmdbId(Number(rawIdentifier));
+    if (!existingMovie) {
+      const tmdbDetails = await fetchMovieDetails(rawIdentifier);
+      tmdbMoviePayload = normalizeTmdbDetails(tmdbDetails);
     }
   } else {
-    user.likedMovies.push(movieId);
-    await Movie.findByIdAndUpdate(movieId, {
-      $inc: { likesCount: 1 },
-      $addToSet: { likedBy: { userId: userObjectId, userEmail: user.email } },
-    });
+    throw createHttpError('Invalid movie identifier', 400);
   }
 
-  await user.save();
-  const updatedMovie = await Movie.findById(movieId);
+  return withTransaction(async (client) => {
+    let movieId = existingMovie?.id || null;
 
-  return {
-    liked: !isLiked,
-    movie: updatedMovie
-      ? updatedMovie.toObject()
-      : {
-        ...movie,
-        likesCount: 0,
-        likedBy: [],
-      },
-  };
+    if (!movieId) {
+      const inserted = await Movie.upsert(tmdbMoviePayload, client);
+      movieId = inserted.id;
+    }
+
+    const lockedResult = await client.query(
+      'SELECT * FROM movies WHERE id = $1 FOR UPDATE',
+      [movieId],
+    );
+    const movieRow = lockedResult.rows[0];
+
+    if (!movieRow) {
+      throw createHttpError('Movie not found', 404);
+    }
+
+    const deletedLike = await client.query(
+      `DELETE FROM movie_likes
+       WHERE user_id = $1 AND movie_id = $2
+       RETURNING movie_id`,
+      [user.id, movieRow.id],
+    );
+
+    const wasLiked = deletedLike.rowCount > 0;
+
+    if (!wasLiked) {
+      await client.query(
+        `INSERT INTO movie_likes (user_id, movie_id, user_email)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (user_id, movie_id) DO NOTHING`,
+        [user.id, movieRow.id, user.email],
+      );
+    }
+
+    const updatedResult = await client.query(
+      `UPDATE movies
+       SET likes_count = (
+         SELECT COUNT(*)::int
+         FROM movie_likes
+         WHERE movie_id = $1
+       )
+       WHERE id = $1
+       RETURNING *`,
+      [movieRow.id],
+    );
+
+    const updatedRow = updatedResult.rows[0];
+
+    if (wasLiked && updatedRow.likes_count <= 0) {
+      await client.query('DELETE FROM movies WHERE id = $1', [movieRow.id]);
+      return {
+        liked: false,
+        movie: {
+          ...formatMovie(updatedRow, []),
+          id: null,
+          likesCount: 0,
+          likedBy: [],
+        },
+      };
+    }
+
+    const likesResult = await client.query(
+      `SELECT user_id
+       FROM movie_likes
+       WHERE movie_id = $1
+       ORDER BY created_at ASC`,
+      [movieRow.id],
+    );
+
+    const likedBy = likesResult.rows.map((row) => ({ userId: row.user_id }));
+
+    return {
+      liked: !wasLiked,
+      movie: formatMovie(updatedRow, likedBy),
+    };
+  });
 }
 
 export async function buildProfile(userId) {
-  const user = await User.findById(userId)
-    .select('-password')
-    .populate('likedMovies');
-
+  const user = await User.findById(userId);
   if (!user) {
     return null;
   }
 
-  return user.toObject();
+  const likedMovies = await Movie.getLikedByUserId(userId);
+
+  return {
+    ...user,
+    likedMovies,
+  };
 }
 
-export async function buildRecommendations(userId, limit = 12) {
-  const user = await User.findById(userId).populate('likedMovies');
-  if (!user) {
-    return [];
-  }
+export async function buildRecommendations(userId, options = {}) {
+  const safeLimit = Math.max(1, Math.min(MAX_RECOMMENDATION_LIMIT, Number(options.limit) || DEFAULT_PAGE_SIZE));
+  const safePage = Math.max(1, Number(options.page) || 1);
 
-  const likedGenreIds = new Set();
-  const excludedIds = new Set();
+  const [likedMovies, genres] = await Promise.all([
+    Movie.getLikedByUserId(userId),
+    loadGenresSafe(),
+  ]);
 
-  user.likedMovies.forEach((movie) => {
-    excludedIds.add(movie._id.toString());
-    (movie.genre_ids || []).forEach((genreId) => likedGenreIds.add(genreId));
+  const genreNameById = buildGenreNameLookup(genres);
+  const genreCounts = new Map();
+  const excludedIds = [];
+  const likedTmdbIds = new Set();
+
+  likedMovies.forEach((movie) => {
+    if (movie.id) excludedIds.push(movie.id);
+    if (movie.tmdbId) likedTmdbIds.add(Number(movie.tmdbId));
+    (movie.genre_ids || []).forEach((genreId) => {
+      const numericGenreId = Number(genreId);
+      genreCounts.set(numericGenreId, (genreCounts.get(numericGenreId) || 0) + 1);
+    });
   });
 
-  const genreFilter = likedGenreIds.size > 0 ? { genre_ids: { $in: Array.from(likedGenreIds) } } : {};
-  const baseQuery = {
-    _id: { $nin: Array.from(excludedIds) },
-    ...genreFilter,
-  };
+  const likedGenres = Array.from(genreCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([id, count]) => ({
+      id,
+      name: genreNameById.get(id) || `Genre ${id}`,
+      count,
+    }));
 
-  const recommendations = await Movie.find(baseQuery)
-    .sort({ likesCount: -1, vote_average: -1, popularity: -1, createdAt: -1 })
-    .limit(limit);
-
-  if (recommendations.length >= limit || likedGenreIds.size === 0) {
-    return recommendations;
+  if (likedMovies.length === 0 || likedGenres.length === 0) {
+    return {
+      movies: [],
+      likedGenres: [],
+      page: 1,
+      totalPages: 1,
+      totalResults: 0,
+    };
   }
 
-  const fallback = await Movie.find({ _id: { $nin: Array.from(excludedIds) } })
-    .sort({ likesCount: -1, vote_average: -1, popularity: -1, createdAt: -1 })
-    .limit(limit - recommendations.length);
+  const topGenreIds = likedGenres.map((genre) => genre.id).slice(0, 6);
+  const withGenres = topGenreIds.join('|');
+  const candidateByTmdbId = new Map();
 
-  const merged = [...recommendations, ...fallback];
-  const unique = new Map(merged.map((movie) => [movie._id.toString(), movie]));
-  return Array.from(unique.values()).slice(0, limit);
+  if (safePage === 1) {
+    const dbMatches = await Movie.findRecommended({
+      excludedIds,
+      genreIds: Array.from(genreCounts.keys()),
+      limit: safeLimit,
+    });
+    dbMatches.forEach((movie) => {
+      if (!likedTmdbIds.has(Number(movie.tmdbId))) {
+        candidateByTmdbId.set(Number(movie.tmdbId), movie);
+      }
+    });
+  }
+
+  let totalResults = candidateByTmdbId.size;
+  let totalPages = 1;
+
+  try {
+    const startIndex = (safePage - 1) * safeLimit;
+    let apiPage = Math.min(MAX_TMDB_DISCOVER_PAGE, Math.floor(startIndex / API_PAGE_SIZE) + 1);
+    let skip = startIndex % API_PAGE_SIZE;
+    let totalApiPages = apiPage;
+    let fetchedPages = 0;
+    const tmdbCollected = [];
+
+    while (tmdbCollected.length < safeLimit && apiPage <= totalApiPages && apiPage <= MAX_TMDB_DISCOVER_PAGE && fetchedPages < 4) {
+      const response = await fetchMoviePage({
+        page: apiPage,
+        sort: 'popularity',
+        withGenres,
+      });
+      fetchedPages += 1;
+      totalApiPages = Math.min(MAX_TMDB_DISCOVER_PAGE, Number(response.total_pages || apiPage));
+      totalResults = Math.min(Number(response.total_results || 0), MAX_TMDB_DISCOVER_PAGE * API_PAGE_SIZE);
+      totalPages = Math.max(1, Math.ceil(totalResults / safeLimit));
+
+      let normalized = (response.results || [])
+        .map(normalizeMovie)
+        .filter((movie) => !likedTmdbIds.has(Number(movie.tmdbId)));
+
+      if (skip > 0) {
+        normalized = normalized.slice(skip);
+        skip = 0;
+      }
+
+      tmdbCollected.push(...normalized.slice(0, safeLimit - tmdbCollected.length));
+      apiPage += 1;
+    }
+
+    const enrichedTmdb = await attachMovieSocialData(tmdbCollected);
+    enrichedTmdb.forEach((movie) => {
+      const tmdbKey = Number(movie.tmdbId);
+      if (!candidateByTmdbId.has(tmdbKey)) {
+        candidateByTmdbId.set(tmdbKey, movie);
+      }
+    });
+  } catch {
+    // Keep PostgreSQL recommendations if TMDB is unreachable
+  }
+
+  const scored = Array.from(candidateByTmdbId.values())
+    .map((movie) => {
+      const matchedGenreIds = (movie.genre_ids || []).filter((id) => genreCounts.has(Number(id)));
+      const genreScore = matchedGenreIds.reduce((sum, id) => sum + (genreCounts.get(Number(id)) || 0), 0);
+      const matchedGenres = matchedGenreIds
+        .map((id) => genreNameById.get(Number(id)))
+        .filter(Boolean);
+
+      return {
+        ...movie,
+        genreScore,
+        matchedGenres,
+      };
+    })
+    .sort((a, b) => (
+      b.genreScore - a.genreScore
+      || (b.likesCount || 0) - (a.likesCount || 0)
+      || (b.popularity || 0) - (a.popularity || 0)
+      || (b.vote_average || 0) - (a.vote_average || 0)
+    ))
+    .slice(0, safeLimit);
+
+  return {
+    movies: scored,
+    likedGenres,
+    page: safePage,
+    totalPages,
+    totalResults,
+  };
 }
 
 export async function adminStats() {
-  const [totalUsers, totalMovies, totalLikes] = await Promise.all([
-    User.countDocuments(),
-    Movie.countDocuments(),
-    Movie.aggregate([{ $group: { _id: null, totalLikes: { $sum: '$likesCount' } } }]),
+  const [totalUsers, movieStats] = await Promise.all([
+    User.countAll(),
+    Movie.getStats(),
   ]);
 
   return {
     totalUsers,
-    totalMovies,
-    totalLikes: totalLikes[0]?.totalLikes || 0,
+    totalMovies: movieStats.totalMovies,
+    totalLikes: movieStats.totalLikes,
   };
-}
-
-export async function seedCatalog({ pages } = {}) {
-  return { skipped: true, reason: 'Catalog seeding is disabled. Movies come from external API; DB stores interactions only.' };
 }
