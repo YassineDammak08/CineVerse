@@ -1,24 +1,25 @@
 import 'dotenv/config';
 import app from './app.js';
-import { connectDatabase } from './config/db.js';
+import { closeDatabase, connectDatabase, initializeSchema } from './config/db.js';
 import { seedDefaultAdmin } from './config/seedAdmin.js';
 import Movie from './models/Movie.js';
 
 const PORT = process.env.PORT || 5000;
-const MONGODB_URI = process.env.MONGODB_URI;
+const DATABASE_URL = process.env.DATABASE_URL;
 
 async function prepareDatabase() {
-  if (!MONGODB_URI) {
+  if (!DATABASE_URL) {
     process.env.USE_DEMO_DATA = 'true';
-    console.warn('MongoDB is not configured. Starting with local demo data.');
+    console.warn('PostgreSQL is not configured. Starting with local demo data.');
     return;
   }
 
   try {
-    console.log('Connecting to MongoDB...');
-    await connectDatabase(MONGODB_URI);
+    console.log('Connecting to PostgreSQL...');
+    await connectDatabase(DATABASE_URL);
+    await initializeSchema();
     process.env.USE_DEMO_DATA = 'false';
-    console.log('MongoDB connected successfully.');
+    console.log('PostgreSQL connected and schema ready.');
 
     try {
       await seedDefaultAdmin();
@@ -27,9 +28,9 @@ async function prepareDatabase() {
     }
 
     try {
-      const cleanupResult = await Movie.deleteMany({ likesCount: { $lte: 0 } });
-      if (cleanupResult.deletedCount) {
-        console.log(`Cleaned up ${cleanupResult.deletedCount} zero-like movie(s).`);
+      const deletedCount = await Movie.deleteZeroLikeMovies();
+      if (deletedCount) {
+        console.log(`Cleaned up ${deletedCount} zero-like movie(s).`);
       }
     } catch (cleanupError) {
       console.warn(`Zero-like cleanup warning: ${cleanupError.message}`);
@@ -40,7 +41,7 @@ async function prepareDatabase() {
     }
 
     process.env.USE_DEMO_DATA = 'true';
-    console.warn('MongoDB is unavailable. Starting with local demo data instead.');
+    console.warn('PostgreSQL is unavailable. Starting with local demo data instead.');
     console.warn(`Reason: ${error.message}`);
   }
 }
@@ -68,16 +69,19 @@ async function startServer() {
       console.error('Server error:', error.message);
     });
 
-    process.on('SIGTERM', () => {
-      server.close(() => process.exit(0));
-    });
+    const shutdown = () => {
+      server.close(async () => {
+        await closeDatabase().catch(() => {});
+        process.exit(0);
+      });
+    };
 
-    process.on('SIGINT', () => {
-      server.close(() => process.exit(0));
-    });
+    process.on('SIGTERM', shutdown);
+    process.on('SIGINT', shutdown);
   } catch (error) {
     console.error('Failed to start server.');
     console.error(error.message);
+    await closeDatabase().catch(() => {});
     process.exit(1);
   }
 }

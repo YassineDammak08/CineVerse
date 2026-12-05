@@ -1,9 +1,10 @@
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
+import { isValidUuid } from './validation.js';
 
 export function signToken(user) {
   return jwt.sign(
-    { sub: user._id.toString(), role: user.role, email: user.email },
+    { sub: String(user.id), role: user.role, email: user.email },
     process.env.JWT_SECRET,
     { expiresIn: process.env.JWT_EXPIRES_IN || '7d' },
   );
@@ -20,7 +21,12 @@ export async function protect(req, res, next) {
 
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await User.findById(payload.sub).select('-password');
+    if (!isValidUuid(payload.sub)) {
+      res.status(401).json({ message: 'Invalid or expired token' });
+      return;
+    }
+
+    const user = await User.findById(payload.sub);
 
     if (!user) {
       res.status(401).json({ message: 'Authentication required' });
@@ -61,9 +67,11 @@ export async function optionalAuth(req, res, next) {
 
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await User.findById(payload.sub).select('-password');
-    if (user) {
-      req.user = user;
+    if (isValidUuid(payload.sub)) {
+      const user = await User.findById(payload.sub);
+      if (user) {
+        req.user = user;
+      }
     }
   } catch (error) {
     if (process.env.NODE_ENV === 'development') {

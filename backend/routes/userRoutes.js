@@ -6,7 +6,7 @@ const router = Router();
 
 router.get('/profile', protect, async (req, res, next) => {
   try {
-    const profile = await buildProfile(req.user._id);
+    const profile = await buildProfile(req.user.id);
 
     if (!profile) {
       res.status(404).json({ message: 'Profile not found' });

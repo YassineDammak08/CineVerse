@@ -1,5 +1,8 @@
 import User from '../models/User.js';
 
+export const DEFAULT_ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'admin@cineverse.local';
+export const DEFAULT_ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Admin123!';
+
 export async function seedDefaultAdmin() {
   try {
     if (process.env.NODE_ENV === 'production') {
@@ -7,8 +10,7 @@ export async function seedDefaultAdmin() {
       return null;
     }
 
-    const adminEmail = 'admin@cineverse.local';
-    const existingAdmin = await User.findOne({ email: adminEmail });
+    const existingAdmin = await User.findByEmail(DEFAULT_ADMIN_EMAIL);
 
     if (existingAdmin) {
       console.log('✓ Admin user already exists');
@@ -16,12 +18,12 @@ export async function seedDefaultAdmin() {
     }
 
     console.log('👤 Creating default admin user for development');
-    console.log('   Email: admin@cineverse.local | Password: Admin123!');
-    
+    console.log(`   Email: ${DEFAULT_ADMIN_EMAIL} | Password: ${DEFAULT_ADMIN_PASSWORD}`);
+
     const admin = await User.create({
       username: 'Admin',
-      email: adminEmail,
-      password: 'Admin123!',
+      email: DEFAULT_ADMIN_EMAIL,
+      password: DEFAULT_ADMIN_PASSWORD,
       role: 'admin',
     });
 

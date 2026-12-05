@@ -6,13 +6,13 @@ import { protect, signToken } from '../middleware/auth.js';
 const router = Router();
 
 const registerSchema = z.object({
-  username: z.string().min(2).max(40),
-  email: z.string().email(),
+  username: z.string().trim().min(2).max(40),
+  email: z.string().trim().email(),
   password: z.string().min(8).max(128),
 });
 
 const loginSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().email(),
   password: z.string().min(8).max(128),
 });
 
@@ -24,7 +24,7 @@ router.post('/register', async (req, res, next) => {
       return;
     }
 
-    const existing = await User.findOne({ email: parsed.data.email.toLowerCase() });
+    const existing = await User.findByEmail(parsed.data.email);
     if (existing) {
       res.status(409).json({ message: 'Email already registered' });
       return;
@@ -36,13 +36,17 @@ router.post('/register', async (req, res, next) => {
     res.status(201).json({
       token,
       user: {
-        id: user._id,
+        id: user.id,
         username: user.username,
         email: user.email,
         role: user.role,
       },
     });
   } catch (error) {
+    if (error.code === '23505') {
+      res.status(409).json({ message: 'Email already registered' });
+      return;
+    }
     next(error);
   }
 });
@@ -55,13 +59,13 @@ router.post('/login', async (req, res, next) => {
       return;
     }
 
-    const user = await User.findOne({ email: parsed.data.email.toLowerCase() });
+    const user = await User.findByEmail(parsed.data.email, { includePassword: true });
     if (!user) {
       res.status(401).json({ message: 'Invalid email or password' });
       return;
     }
 
-    const passwordMatches = await user.comparePassword(parsed.data.password);
+    const passwordMatches = await User.comparePassword(parsed.data.password, user.passwordHash);
     if (!passwordMatches) {
       res.status(401).json({ message: 'Invalid email or password' });
       return;
@@ -72,7 +76,7 @@ router.post('/login', async (req, res, next) => {
     res.json({
       token,
       user: {
-        id: user._id,
+        id: user.id,
         username: user.username,
         email: user.email,
         role: user.role,
@@ -86,7 +90,7 @@ router.post('/login', async (req, res, next) => {
 router.get('/me', protect, async (req, res) => {
   res.json({
     user: {
-      id: req.user._id,
+      id: req.user.id,
       username: req.user.username,
       email: req.user.email,
       role: req.user.role,

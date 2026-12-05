@@ -13,7 +13,6 @@
     "test:db": "node backend/test-db.js",
     "diagnose": "node backend/diagnose.js",
     "test:like": "node test-like-button.js"
-    ,"migrate:admin-email": "node backend/scripts/migrateAdminEmail.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -23,9 +22,8 @@
     "express-rate-limit": "^7.4.0",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
-    "mongodb": "^7.2.0",
-    "mongoose": "^8.16.5",
     "morgan": "^1.10.0",
+    "pg": "^8.23.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "zod": "^3.25.67"

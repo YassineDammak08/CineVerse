@@ -3,7 +3,7 @@ import express from 'express';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import morgan from 'morgan';
-import mongoose from 'mongoose';
+import { checkDatabaseHealth } from './config/db.js';
 import authRoutes from './routes/authRoutes.js';
 import movieRoutes from './routes/movieRoutes.js';
 import userRoutes from './routes/userRoutes.js';
@@ -35,8 +35,8 @@ app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 
 const genericLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 250 });
 
-const adminLimiter = rateLimit({ 
-  windowMs: 15 * 60 * 1000, 
+const adminLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
   limit: 50,
   message: 'Too many admin requests, please try again later.',
 });
@@ -55,23 +55,25 @@ app.get('/api/health', async (req, res) => {
     if (process.env.USE_DEMO_DATA === 'true') {
       res.json({
         status: 'ok',
+        engine: 'demo-memory',
         database: 'demo-memory',
-        message: 'Running with local demo data because MongoDB is unavailable.',
+        message: 'Running with local demo data because PostgreSQL is unavailable.',
         timestamp: new Date().toISOString(),
       });
       return;
     }
 
-    const mongooseStatus = mongoose.connection.readyState;
-    const isConnected = mongooseStatus === 1;
-    
-    res.json({ 
-      status: isConnected ? 'ok' : 'degraded',
-      database: isConnected ? 'connected' : 'disconnected',
+    const health = await checkDatabaseHealth();
+
+    res.status(health.connected ? 200 : 503).json({
+      status: health.connected ? 'ok' : 'degraded',
+      engine: 'postgresql',
+      database: health.connected ? 'connected' : 'disconnected',
+      databaseName: health.database,
       timestamp: new Date().toISOString(),
     });
   } catch (error) {
-    res.status(503).json({ 
+    res.status(503).json({
       status: 'error',
       message: 'Health check failed',
       timestamp: new Date().toISOString(),

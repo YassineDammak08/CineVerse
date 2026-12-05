@@ -60,7 +60,7 @@ function MovieEditor({ movie, onSave, onClose }) {
         <textarea rows="4" value={draft.overview} onChange={(event) => setDraft((current) => ({ ...current, overview: event.target.value }))} />
       </label>
       <div className="admin-editor-actions">
-        <button className="btn btn-primary" type="button" onClick={() => onSave(movie._id, draft)}>Save changes</button>
+        <button className="btn btn-primary" type="button" onClick={() => onSave(movie.id, draft)}>Save changes</button>
       </div>
     </div>
   );
@@ -120,23 +120,27 @@ export default function AdminDashboard({
         <h3>Database Information</h3>
         <div className="profile-stats admin-stats">
           <div className="stat-card">
+            <span className="stat-label">Engine</span>
+            <strong>{databaseInfo?.engine || 'PostgreSQL'}</strong>
+          </div>
+          <div className="stat-card">
             <span className="stat-label">Database</span>
             <strong>{databaseInfo?.name || 'N/A'}</strong>
           </div>
           <div className="stat-card">
-            <span className="stat-label">Collections</span>
-            <strong>{databaseInfo?.collections?.length || 0}</strong>
+            <span className="stat-label">Tables</span>
+            <strong>{(databaseInfo?.tables || databaseInfo?.collections || []).length}</strong>
           </div>
         </div>
         <div className="admin-user-subsection">
-          <h4>Collections</h4>
-          {databaseInfo?.collections?.length ? (
+          <h4>Tables</h4>
+          {(databaseInfo?.tables || databaseInfo?.collections)?.length ? (
             <ul className="admin-bullets">
-              {databaseInfo.collections.map((collection) => (
-                <li key={collection}>{collection}</li>
+              {(databaseInfo.tables || databaseInfo.collections).map((table) => (
+                <li key={table}>{table}</li>
               ))}
             </ul>
-          ) : <div className="admin-empty">No collections found.</div>}
+          ) : <div className="admin-empty">No tables found.</div>}
         </div>
       </div>
 
@@ -156,13 +160,13 @@ export default function AdminDashboard({
               </thead>
               <tbody>
                 {users.map((user) => (
-                  <Fragment key={user._id}>
-                    <tr key={user._id}>
+                  <Fragment key={user.id}>
+                    <tr>
                       <td>{user.username}</td>
                       <td>
                         <button
                           type="button"
-                          className={`btn-linkish ${selectedUser?._id === user._id ? 'active' : ''}`}
+                          className={`btn-linkish ${selectedUser?.id === user.id ? 'active' : ''}`}
                           onClick={() => onSelectUser(user)}
                         >
                           {user.email}
@@ -171,16 +175,16 @@ export default function AdminDashboard({
                       <td>{user.role}</td>
                     </tr>
 
-                    {selectedUser?._id === user._id && selectedUserDetails && (
-                      <tr key={`${user._id}-details`} className="user-details-row">
+                    {selectedUser?.id === user.id && selectedUserDetails && (
+                      <tr key={`${user.id}-details`} className="user-details-row">
                         <td colSpan="3">
                           <div className="admin-user-detail-inline">
                             <div className="admin-user-detail-head">
                               <strong>{selectedUserDetails.user?.username || selectedUser?.username}</strong>
-                              {String(selectedUserDetails.user?._id || '') === String(currentAdminId || '') ? (
+                              {String(selectedUserDetails.user?.id || '') === String(currentAdminId || '') ? (
                                 <span className="admin-empty">You cannot delete your own admin account.</span>
                               ) : (
-                                <button className="btn btn-outline" type="button" onClick={() => onDeleteUser(selectedUserDetails.user?._id)}>Delete user</button>
+                                <button className="btn btn-outline" type="button" onClick={() => onDeleteUser(selectedUserDetails.user?.id)}>Delete user</button>
                               )}
                             </div>
 
@@ -189,7 +193,7 @@ export default function AdminDashboard({
                               {selectedUserDetails.likedMovies?.length ? (
                                 <ul className="admin-bullets">
                                   {selectedUserDetails.likedMovies.map((movie) => (
-                                    <li key={movie._id}>{movie.title}</li>
+                                    <li key={movie.id}>{movie.title}</li>
                                   ))}
                                 </ul>
                               ) : <div className="admin-empty">No liked movies yet.</div>}
@@ -233,7 +237,7 @@ export default function AdminDashboard({
               </thead>
               <tbody>
                 {movies?.length ? movies.map((movie) => (
-                  <tr key={movie._id}>
+                  <tr key={movie.id}>
                     <td>{movie.title || 'Untitled'}</td>
                     <td>{movie.tmdbId || 'N/A'}</td>
                     <td>{Number(movie.vote_average || 0).toFixed(1)}</td>
@@ -242,9 +246,9 @@ export default function AdminDashboard({
                       {movie.likedBy?.length ? (
                         <ul className="admin-like-list">
                           {movie.likedBy.map((like) => (
-                            <li key={like._id || like.userEmail || like.userId?._id || like.userId}>
-                              {like.userId?.username || like.userEmail || 'Unknown user'}
-                              {like.userId?.email ? ` (${like.userId.email})` : ''}
+                            <li key={like.userId || like.userEmail}>
+                              {like.user?.username || like.userEmail || 'Unknown user'}
+                              {like.user?.email ? ` (${like.user.email})` : ''}
                             </li>
                           ))}
                         </ul>
@@ -255,7 +259,7 @@ export default function AdminDashboard({
                     <td>
                       <div className="admin-row-actions">
                         <button className="btn btn-ghost" type="button" onClick={() => onEditMovie(movie)}>Edit</button>
-                        <button className="btn btn-ghost" type="button" onClick={() => onDeleteMovie(movie._id)}>Delete</button>
+                        <button className="btn btn-ghost" type="button" onClick={() => onDeleteMovie(movie.id)}>Delete</button>
                       </div>
                     </td>
                   </tr>
