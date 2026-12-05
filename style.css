@@ -331,14 +331,21 @@ button, select, input { font: inherit; }
     line-height: 1.8;
 }
 
-.section { padding: 2rem 1.5rem 3rem; }
+.section { padding: 2rem 1.5rem 3rem; scroll-margin-top: 88px; }
 
 .section-header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
     margin-bottom: 1.1rem;
+}
+
+.recommended-genres {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
 }
 
 .section-title {
@@ -794,12 +801,6 @@ button, select, input { font: inherit; }
     }
 }
 
-#grid[aria-busy="true"] {
-    opacity: 0.85;
-    filter: blur(0.2px);
-    pointer-events: none;
-}
-
 .scroll-sentinel { height: 1px; }
 
 .movie-card {
@@ -909,84 +910,6 @@ button, select, input { font: inherit; }
     white-space: nowrap;
 }
 
-.movie-card-review-meta {
-    margin-top: .55rem;
-    display: flex;
-    justify-content: space-between;
-    color: var(--muted);
-    font-size: .75rem;
-}
-
-.movie-review-form {
-    margin-top: .55rem;
-    display: grid;
-    gap: .45rem;
-}
-
-.movie-review-row {
-    display: flex;
-    justify-content: space-between;
-    gap: .45rem;
-    align-items: center;
-    font-size: .75rem;
-    color: var(--muted);
-}
-
-.movie-review-row select,
-.movie-review-form textarea {
-    width: 100%;
-    border-radius: .55rem;
-    border: 1px solid rgba(255,255,255,.12);
-    background: rgba(255,255,255,.04);
-    color: var(--text);
-    padding: .4rem .5rem;
-    font-size: .8rem;
-}
-
-.movie-review-row select {
-    max-width: 86px;
-}
-
-.movie-review-actions {
-    display: flex;
-    gap: .45rem;
-}
-
-.movie-review-error {
-    color: #ffb9bf;
-    font-size: .74rem;
-}
-
-.movie-comments {
-    margin-top: .6rem;
-    display: grid;
-    gap: .4rem;
-}
-
-.movie-comments strong {
-    font-size: .78rem;
-}
-
-.movie-comment-item {
-    border: 1px solid rgba(255,255,255,.08);
-    border-radius: .55rem;
-    padding: .45rem;
-    background: rgba(255,255,255,.02);
-}
-
-.movie-comment-head {
-    display: flex;
-    justify-content: space-between;
-    color: var(--muted);
-    font-size: .72rem;
-}
-
-.movie-comment-item p {
-    margin: .2rem 0 0;
-    font-size: .78rem;
-    color: #d8deec;
-}
-
 .skeleton {
     position: relative;
     overflow: hidden;
@@ -1023,23 +946,6 @@ button, select, input { font: inherit; }
 @keyframes shimmer {
     100% { transform: translateX(100%); }
 }
-
-.empty-state {
-    text-align: center;
-    padding: 4rem 1.5rem;
-    color: var(--muted);
-}
-
-.empty-state[hidden] {
-    display: none !important;
-}
-
-.empty-state .icon {
-    font-size: 3rem;
-    margin-bottom: 1rem;
-}
-
-.empty-state p { font-size: 1.05rem; }
 
 @media (max-width: 900px) {
     .navbar {

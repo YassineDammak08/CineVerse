@@ -57,6 +57,11 @@ export default function App() {
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
   const [recommended, setRecommended] = useState([]);
+  const [recommendedGenres, setRecommendedGenres] = useState([]);
+  const [recommendedPage, setRecommendedPage] = useState(1);
+  const [recommendedTotalPages, setRecommendedTotalPages] = useState(1);
+  const [loadingRecommended, setLoadingRecommended] = useState(false);
+  const [loadingMoreRecommended, setLoadingMoreRecommended] = useState(false);
   const [authMode, setAuthMode] = useState('login');
   const [authMessage, setAuthMessage] = useState('');
   const [adminStats, setAdminStats] = useState(null);
@@ -69,11 +74,12 @@ export default function App() {
   const [selectedAdminUserDetails, setSelectedAdminUserDetails] = useState(null);
 
   const sentinelRef = useRef(null);
+  const moviesSectionRef = useRef(null);
   const loadingMoviesRef = useRef(false);
   const currentCriteriaRef = useRef({ searchQuery: '', activeGenre: 'All', sortMode: 'popularity' });
 
   const genreOptions = useMemo(() => buildGenreOptions(movies, genres), [genres, movies]);
-  const likedMovieIds = useMemo(() => new Set((profile?.likedMovies || []).map((movie) => movie._id || movie.tmdbId)), [profile]);
+  const likedMovieIds = useMemo(() => new Set((profile?.likedMovies || []).flatMap((movie) => [movie.id, movie.tmdbId].filter(Boolean))), [profile]);
   const isAdmin = (profile?.role || session?.user?.role) === 'admin';
   const featuredMovie = recommended[0] || movies[0] || null;
 
@@ -104,6 +110,9 @@ export default function App() {
       if (!session?.token) {
         setProfile(null);
         setRecommended([]);
+        setRecommendedGenres([]);
+        setRecommendedPage(1);
+        setRecommendedTotalPages(1);
         setAdminStats(null);
         setAdminDatabaseInfo(null);
         setAdminUsers([]);
@@ -134,18 +143,27 @@ export default function App() {
           setSelectedAdminUser(null);
           setSelectedAdminUserDetails(null);
           setRecommended([]);
+          setRecommendedGenres([]);
+          setRecommendedPage(1);
+          setRecommendedTotalPages(1);
           return;
         }
 
-        const recommendations = await apiRequest('/api/movies/recommended');
+        const recommendations = await apiRequest('/api/movies/recommended?page=1&limit=20');
         if (!cancelled) {
           setRecommended(recommendations.movies || []);
+          setRecommendedGenres(recommendations.likedGenres || []);
+          setRecommendedPage(recommendations.page || 1);
+          setRecommendedTotalPages(recommendations.totalPages || 1);
         }
       } catch {
         if (!cancelled) {
           setSession(null);
           setProfile(null);
           setRecommended([]);
+          setRecommendedGenres([]);
+          setRecommendedPage(1);
+          setRecommendedTotalPages(1);
           setAdminDatabaseInfo(null);
           setAdminUsers([]);
           setAdminMovies([]);
@@ -283,6 +301,7 @@ export default function App() {
     event.preventDefault();
     setActiveGenre('All');
     setSearchQuery(searchInput.trim());
+    moviesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const handleRefresh = () => {
@@ -308,6 +327,9 @@ export default function App() {
     setSession(null);
     setProfile(null);
     setRecommended([]);
+    setRecommendedGenres([]);
+    setRecommendedPage(1);
+    setRecommendedTotalPages(1);
     setAdminStats(null);
     setAdminDatabaseInfo(null);
     setAdminUsers([]);
@@ -317,6 +339,38 @@ export default function App() {
     setSelectedAdminUserDetails(null);
     setAuthMessage('');
     setSelectedMovie(null);
+  };
+
+  const refreshRecommendations = async (nextPage = 1, append = false) => {
+    if (!session?.token || isAdmin) return;
+
+    if (append) {
+      setLoadingMoreRecommended(true);
+    } else {
+      setLoadingRecommended(true);
+    }
+
+    try {
+      const response = await apiRequest(`/api/movies/recommended?page=${nextPage}&limit=20`);
+      const incoming = response.movies || [];
+
+      setRecommendedGenres(response.likedGenres || []);
+      setRecommendedPage(response.page || nextPage);
+      setRecommendedTotalPages(response.totalPages || 1);
+      setRecommended((current) => {
+        if (!append) return incoming;
+        const seen = new Set(current.map((item) => item.tmdbId || item.id));
+        return [...current, ...incoming.filter((item) => !seen.has(item.tmdbId || item.id))];
+      });
+    } catch {
+      if (!append) {
+        setRecommended([]);
+        setRecommendedGenres([]);
+      }
+    } finally {
+      setLoadingRecommended(false);
+      setLoadingMoreRecommended(false);
+    }
   };
 
   const handleAuthSubmit = async ({ mode, username, email, password }) => {
@@ -352,20 +406,21 @@ export default function App() {
     }
 
     try {
-      const originalMovieId = String(movie._id || '');
-      const originalTmdbId = String(movie.tmdbId || movie.id || '');
-      const response = await apiRequest(`/api/movies/${movie._id || movie.tmdbId}/like`, {
+      const originalMovieId = String(movie.id || '');
+      const originalTmdbId = String(movie.tmdbId || '');
+      const likeTarget = movie.tmdbId || movie.id;
+      const response = await apiRequest(`/api/movies/${likeTarget}/like`, {
         method: 'POST',
       });
 
       const updatedMovie = response.movie;
-      const movieId = String(updatedMovie._id);
+      const movieId = String(updatedMovie.id || '');
       const tmdbId = String(updatedMovie.tmdbId || '');
       const matchesMovie = (item) => {
-        const itemId = String(item._id || '');
-        const itemTmdbId = String(item.tmdbId || item.id || '');
+        const itemId = String(item.id || '');
+        const itemTmdbId = String(item.tmdbId || '');
 
-        return itemId === movieId
+        return (movieId && itemId === movieId)
           || (originalMovieId && itemId === originalMovieId)
           || (tmdbId && itemTmdbId === tmdbId)
           || (originalTmdbId && itemTmdbId === originalTmdbId);
@@ -384,6 +439,8 @@ export default function App() {
             : likedMovies.filter((item) => !matchesMovie(item)),
         };
       });
+
+      refreshRecommendations(1, false);
     } catch (requestError) {
       setError(requestError.message || 'Unable to update like state.');
     }
@@ -406,8 +463,8 @@ export default function App() {
       setAdminMovies(moviesResponse.movies || []);
       setAdminMessage('Admin data refreshed.');
 
-      if (selectedAdminUser?._id) {
-        const details = await apiRequest(`/api/admin/users/${selectedAdminUser._id}`);
+      if (selectedAdminUser?.id) {
+        const details = await apiRequest(`/api/admin/users/${selectedAdminUser.id}`);
         setSelectedAdminUserDetails(details);
       }
     } catch (requestError) {
@@ -420,7 +477,7 @@ export default function App() {
     setAdminMessage('');
 
     try {
-      const details = await apiRequest(`/api/admin/users/${user._id}`);
+      const details = await apiRequest(`/api/admin/users/${user.id}`);
       setSelectedAdminUserDetails(details);
     } catch (requestError) {
       setSelectedAdminUserDetails(null);
@@ -436,7 +493,7 @@ export default function App() {
 
     try {
       await apiRequest(`/api/admin/users/${userId}`, { method: 'DELETE' });
-      setAdminUsers((current) => current.filter((user) => user._id !== userId));
+      setAdminUsers((current) => current.filter((user) => user.id !== userId));
       setSelectedAdminUser(null);
       setSelectedAdminUserDetails(null);
       setAdminMessage('User deleted and movie likes updated.');
@@ -449,9 +506,9 @@ export default function App() {
   const handleDeleteMovie = async (movieId) => {
     try {
       await apiRequest(`/api/admin/movies/${movieId}`, { method: 'DELETE' });
-      setAdminMovies((current) => current.filter((movie) => movie._id !== movieId));
-      setMovies((current) => current.filter((movie) => movie._id !== movieId));
-      setRecommended((current) => current.filter((movie) => movie._id !== movieId));
+      setAdminMovies((current) => current.filter((movie) => movie.id !== movieId));
+      setMovies((current) => current.filter((movie) => movie.id !== movieId));
+      setRecommended((current) => current.filter((movie) => movie.id !== movieId));
       setAdminMessage('Movie deleted.');
     } catch (requestError) {
       setAdminMessage(requestError.message || 'Unable to delete movie.');
@@ -467,18 +524,18 @@ export default function App() {
 
       if (response.deletedMovieId) {
         const deletedId = String(response.deletedMovieId);
-        setAdminMovies((current) => current.filter((movie) => String(movie._id) !== deletedId));
-        setMovies((current) => current.filter((movie) => String(movie._id) !== deletedId));
-        setRecommended((current) => current.filter((movie) => String(movie._id) !== deletedId));
+        setAdminMovies((current) => current.filter((movie) => String(movie.id) !== deletedId));
+        setMovies((current) => current.filter((movie) => String(movie.id) !== deletedId));
+        setRecommended((current) => current.filter((movie) => String(movie.id) !== deletedId));
         setSelectedMovie(null);
         setAdminMessage(response.message || 'Movie deleted because likes reached zero.');
         return;
       }
 
       const updatedMovie = response.movie;
-      setAdminMovies((current) => current.map((movie) => (movie._id === movieId ? updatedMovie : movie)));
-      setMovies((current) => current.map((movie) => (movie._id === movieId ? updatedMovie : movie)));
-      setRecommended((current) => current.map((movie) => (movie._id === movieId ? updatedMovie : movie)));
+      setAdminMovies((current) => current.map((movie) => (movie.id === movieId ? updatedMovie : movie)));
+      setMovies((current) => current.map((movie) => (movie.id === movieId ? updatedMovie : movie)));
+      setRecommended((current) => current.map((movie) => (movie.id === movieId ? updatedMovie : movie)));
       setSelectedMovie(null);
       setAdminMessage('Movie updated.');
     } catch (requestError) {
@@ -510,6 +567,7 @@ export default function App() {
         </form>
         <nav className="navbar-links">
           <a className="active" href="#hero">Home</a>
+          {session && !isAdmin && <a href="#recommended">Recommended</a>}
           {session && !isAdmin && <a href="#movies">Movies</a>}
           {isAdmin && <a href="#admin">Database</a>}
           {session && <button className="btn btn-ghost" type="button" onClick={handleLogout}>Logout</button>}
@@ -557,7 +615,12 @@ export default function App() {
 
           <div className="movie-detail-actions">
             {!session && <a className="btn btn-primary" href="#auth">Sign In</a>}
-            {session && !isAdmin && <a className="btn btn-primary" href="#movies">Browse Movies</a>}
+            {session && !isAdmin && (
+              <>
+                <a className="btn btn-primary" href="#movies">Browse All Movies</a>
+                <a className="btn btn-outline" href="#recommended">Recommended For You</a>
+              </>
+            )}
             {isAdmin && <a className="btn btn-primary" href="#admin">Open Database Dashboard</a>}
           </div>
 
@@ -614,7 +677,7 @@ export default function App() {
                 <div className="movies-grid profile-liked-grid">
                   {profile.likedMovies.map((movie) => (
                     <MovieCard
-                      key={movie._id || movie.tmdbId}
+                      key={movie.tmdbId || movie.id}
                       movie={movie}
                       genreName={genres.find((g) => movie.genre_ids?.includes(g.id))?.name}
                       liked={true}
@@ -630,10 +693,72 @@ export default function App() {
         )}
 
         {session && !isAdmin && (
-          <section className="section" id="movies">
+          <section className="section" id="recommended">
+            <div className="section-header">
+              <div>
+                <h2 className="section-title">Recommended <span>For You</span></h2>
+                <div className="section-note">
+                  {recommendedGenres.length > 0
+                    ? `Matched to genres you liked: ${recommendedGenres.map((item) => item.name).join(', ')}`
+                    : 'Like any movie below to get recommendations from its genres.'}
+                </div>
+              </div>
+              {recommendedGenres.length > 0 && (
+                <div className="recommended-genres">
+                  {recommendedGenres.slice(0, 6).map((genreItem) => (
+                    <span key={genreItem.id} className="profile-pill muted">
+                      {genreItem.name} ({genreItem.count})
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {loadingRecommended && recommended.length === 0 ? (
+              <div className="movies-grid" aria-busy="true">
+                <SkeletonGrid count={5} />
+              </div>
+            ) : recommended.length > 0 ? (
+              <>
+                <div className="movies-grid">
+                  {recommended.map((movie) => (
+                    <MovieCard
+                      key={movie.tmdbId || movie.id}
+                      movie={movie}
+                      genreName={movie.matchedGenres?.[0] || genres.find((genre) => movie.genre_ids?.includes(genre.id))?.name}
+                      liked={Boolean((movie.id && likedMovieIds.has(movie.id)) || (movie.tmdbId && likedMovieIds.has(movie.tmdbId)))}
+                      onLike={() => handleLikeMovie(movie)}
+                    />
+                  ))}
+                </div>
+                {recommendedPage < recommendedTotalPages && (
+                  <div className="results-row">
+                    <button
+                      className="btn btn-outline"
+                      type="button"
+                      disabled={loadingMoreRecommended}
+                      onClick={() => refreshRecommendations(recommendedPage + 1, true)}
+                    >
+                      {loadingMoreRecommended ? 'Loading more…' : 'Load more recommendations'}
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="empty-panel">
+                Like any movie in All Movies below and we will recommend movies in the same genre(s) here.
+              </div>
+            )}
+          </section>
+        )}
+
+        {session && !isAdmin && (
+          <section className="section" id="movies" ref={moviesSectionRef}>
             <div className="section-header">
               <h2 className="section-title">All <span>Movies</span></h2>
-              <div className="section-note">Movies loaded from your API-backed catalog.</div>
+              <div className="section-note">
+                {searchQuery ? `Showing search results for "${searchQuery}"` : 'Movies loaded from your API-backed catalog.'}
+              </div>
             </div>
 
             <div className="movies-grid" aria-busy={loading ? 'true' : 'false'}>
@@ -642,10 +767,10 @@ export default function App() {
               ) : movies.length > 0 ? (
                 movies.map((movie) => (
                   <MovieCard
-                    key={movie._id || movie.tmdbId}
+                    key={movie.tmdbId || movie.id}
                     movie={movie}
                     genreName={genres.find((genre) => movie.genre_ids?.includes(genre.id))?.name}
-                    liked={likedMovieIds.has(movie._id || movie.tmdbId)}
+                    liked={Boolean((movie.id && likedMovieIds.has(movie.id)) || (movie.tmdbId && likedMovieIds.has(movie.tmdbId)))}
                     onLike={() => handleLikeMovie(movie)}
                   />
                 ))
